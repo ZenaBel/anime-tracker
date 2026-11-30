@@ -2,7 +2,9 @@ package qbt
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -424,5 +426,112 @@ func TestSortArticlesNewestFirst(t *testing.T) {
 		if ids[i] != want[i] {
 			t.Fatalf("order = %v, want %v", ids, want)
 		}
+	}
+}
+
+// failingDials makes the client's first n dial attempts fail the way an
+// unreachable host does, then lets dials through to the real server.
+func failingDials(t *testing.T, c *Client, n int) *int {
+	t.Helper()
+	tr := c.httpClient.Transport.(*http.Transport)
+	realDial := tr.DialContext
+	dials := 0
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials++
+		if dials <= n {
+			return nil, &net.OpError{Op: "dial", Net: network, Err: errors.New("connect: connection timed out")}
+		}
+		return realDial(ctx, network, addr)
+	}
+	c.retryBackoff = []time.Duration{0, 0}
+	return &dials
+}
+
+func TestLogin_RetriesDialFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Set-Cookie", "SID=abc123; Path=/")
+		w.Write([]byte("Ok."))
+	}))
+	defer srv.Close()
+
+	c, err := New(srv.URL, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dials := failingDials(t, c, 2)
+	if err := c.Login(context.Background(), "alice", "hunter2"); err != nil {
+		t.Fatalf("Login() error = %v, want success on third attempt", err)
+	}
+	if *dials != 3 {
+		t.Fatalf("dials = %d, want 3", *dials)
+	}
+}
+
+func TestLogin_GivesUpAfterRetries(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("request should never reach the server")
+	}))
+	defer srv.Close()
+
+	c, err := New(srv.URL, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dials := failingDials(t, c, 100)
+	err = c.Login(context.Background(), "alice", "hunter2")
+	if err == nil || !strings.Contains(err.Error(), "after 3 attempts") {
+		t.Fatalf("Login() error = %v, want failure after 3 attempts", err)
+	}
+	if *dials != 3 {
+		t.Fatalf("dials = %d, want 3", *dials)
+	}
+}
+
+// A request that reached qBittorrent must not be resent: for AddTorrent
+// that could add the torrent twice.
+func TestAddTorrent_NoRetryAfterConnecting(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Fatal("no hijacker")
+		}
+		conn, _, _ := hj.Hijack()
+		conn.Close() // drop the connection mid-request
+	}))
+	defer srv.Close()
+
+	c, err := New(srv.URL, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.retryBackoff = []time.Duration{0, 0}
+	if err := c.AddTorrent(context.Background(), "magnet:?xt=urn:btih:x", "/dl", Tag); err == nil {
+		t.Fatal("expected error when connection drops mid-request")
+	}
+	if hits != 1 {
+		t.Fatalf("server hit %d times, want 1", hits)
+	}
+}
+
+func TestDo_StopsRetryingOnContextCancel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+
+	c, err := New(srv.URL, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failingDials(t, c, 100)
+	c.retryBackoff = []time.Duration{time.Hour, time.Hour}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := c.Login(ctx, "alice", "hunter2"); err == nil {
+		t.Fatal("expected error")
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("retry backoff ignored context cancellation")
 	}
 }

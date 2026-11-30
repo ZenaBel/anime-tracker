@@ -7,8 +7,10 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -39,7 +41,23 @@ type Torrent struct {
 type Client struct {
 	baseURL    string
 	httpClient *http.Client
+	// retryBackoff is the wait before each retry of a request whose
+	// connection couldn't be established; its length is the retry count.
+	retryBackoff []time.Duration
 }
+
+// Network timeouts. Without dialTimeout a dead path to the WebUI (e.g. a
+// VPN tunnel that's silently dropping packets) only fails once the kernel
+// gives up on SYN retransmits — about two minutes with Linux defaults.
+const (
+	dialTimeout           = 10 * time.Second
+	tlsHandshakeTimeout   = 10 * time.Second
+	responseHeaderTimeout = 60 * time.Second
+)
+
+// defaultRetryBackoff: up to two retries, only for failures to connect
+// at all (see isDialError), so a brief network hiccup doesn't abort a run.
+var defaultRetryBackoff = []time.Duration{2 * time.Second, 5 * time.Second}
 
 // New creates a Client for the qBittorrent WebUI at baseURL (e.g.
 // "https://seedbox.example.com:8080"). Set insecureSkipVerify to accept a
@@ -49,13 +67,18 @@ func New(baseURL string, insecureSkipVerify bool) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating cookie jar: %w", err)
 	}
-	transport := &http.Transport{}
+	transport := &http.Transport{
+		DialContext:           (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   tlsHandshakeTimeout,
+		ResponseHeaderTimeout: responseHeaderTimeout,
+	}
 	if insecureSkipVerify {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicit opt-in via config
 	}
 	return &Client{
-		baseURL:    strings.TrimRight(baseURL, "/"),
-		httpClient: &http.Client{Jar: jar, Transport: transport},
+		baseURL:      strings.TrimRight(baseURL, "/"),
+		httpClient:   &http.Client{Jar: jar, Transport: transport},
+		retryBackoff: defaultRetryBackoff,
 	}, nil
 }
 
@@ -205,25 +228,59 @@ func (c *Client) MarkRSSFeedRead(ctx context.Context, feedName string) error {
 }
 
 func (c *Client) post(ctx context.Context, path string, form url.Values) (body string, status int, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", 0, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	return c.do(req)
+	encoded := form.Encode()
+	return c.do(ctx, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, strings.NewReader(encoded))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return req, nil
+	})
 }
 
 func (c *Client) get(ctx context.Context, path string) (body string, status int, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
-	if err != nil {
-		return "", 0, err
-	}
-	return c.do(req)
+	return c.do(ctx, func() (*http.Request, error) {
+		return http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	})
 }
 
-// do sends req with the Referer/Origin headers qBittorrent's WebUI CSRF
+// do sends the request newReq builds, retrying per c.retryBackoff when the
+// connection couldn't be established at all. Only dial failures are
+// retried: the request never reached qBittorrent then, so even a
+// non-idempotent POST (adding a torrent) is safe to resend. Anything that
+// fails after connecting is returned as-is.
+func (c *Client) do(ctx context.Context, newReq func() (*http.Request, error)) (body string, status int, err error) {
+	for attempt := 0; ; attempt++ {
+		req, rerr := newReq()
+		if rerr != nil {
+			return "", 0, rerr
+		}
+		body, status, err = c.send(req)
+		if err == nil || attempt >= len(c.retryBackoff) || !isDialError(err) || ctx.Err() != nil {
+			if err != nil && attempt > 0 {
+				err = fmt.Errorf("%w (after %d attempts)", err, attempt+1)
+			}
+			return body, status, err
+		}
+		select {
+		case <-ctx.Done():
+			return "", 0, err
+		case <-time.After(c.retryBackoff[attempt]):
+		}
+	}
+}
+
+// isDialError reports whether err means no connection was made (refused,
+// unreachable, or timed out while connecting).
+func isDialError(err error) bool {
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
+}
+
+// send sends req with the Referer/Origin headers qBittorrent's WebUI CSRF
 // check expects, and reads the full response body.
-func (c *Client) do(req *http.Request) (body string, status int, err error) {
+func (c *Client) send(req *http.Request) (body string, status int, err error) {
 	req.Header.Set("Referer", c.baseURL)
 	req.Header.Set("Origin", c.baseURL)
 
