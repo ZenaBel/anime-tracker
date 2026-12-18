@@ -12,7 +12,7 @@ import (
 	"anime-tracker/internal/settings"
 )
 
-func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -243,6 +243,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.fetch.episode = strconv.Itoa(msg.next)
 		return m, nil
 
+	case folderOpenedMsg:
+		if msg.err != nil {
+			m.err = msg.err
+		} else {
+			m.err, m.statusMsg = nil, "opened "+msg.dir
+		}
+		return m, nil
+
+	case clipboardMsg:
+		// Only fill an empty URL box, and only while the form is still open.
+		if m.fetch.active && m.fetch.urls == "" && len(msg.urls) > 0 {
+			m.fetch.urls = strings.Join(msg.urls, " ")
+			m.fetch.clipNote = fmt.Sprintf("%d link(s) pasted from the clipboard", len(msg.urls))
+			m.fetch.clipFilled = true
+		}
+		return m, nil
+
 	case fetchStartedMsg:
 		return m, waitForFetchCmd(msg.ch)
 
@@ -388,6 +405,60 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "down", "j":
 		return m.moveSelection(1)
 
+	case "pgup", "ctrl+u":
+		return m.moveSelection(-m.pageStep())
+
+	case "pgdown", "ctrl+d":
+		return m.moveSelection(m.pageStep())
+
+	case "home":
+		return m.moveSelection(toStart)
+
+	case "end":
+		return m.moveSelection(toEnd)
+
+	case "tab", "shift+tab":
+		if m.focus == focusSeries {
+			m.focus = focusEpisodes
+		} else {
+			m.focus = focusSeries
+		}
+		return m, nil
+
+	case "esc":
+		// Dismiss the footer's messages; a download/sync still in
+		// progress keeps its live line.
+		m.err, m.statusMsg = nil, ""
+		if !m.fetch.running {
+			m.fetchJob = jobStatus{}
+		}
+		if !m.syncing {
+			m.syncJob = jobStatus{}
+		}
+		return m, nil
+
+	case "o":
+		if s, ok := m.selectedSeries(); ok {
+			return m, openFolderCmd(s.DirPath)
+		}
+		return m, nil
+
+	case "n":
+		// Play just the next unwatched episode of the selected series.
+		for i, ep := range m.episodes {
+			if ep.Status != db.StatusWatched {
+				m.focus, m.episodeIdx = focusEpisodes, i
+				m.statusMsg = "opening " + ep.FileName
+				return m, playerOpenCmd(ep)
+			}
+		}
+		if len(m.episodes) == 0 {
+			m.statusMsg = "no episodes to play"
+		} else {
+			m.statusMsg = "nothing left to watch in this series"
+		}
+		return m, nil
+
 	case "left", "h":
 		m.focus = focusSeries
 		return m, nil
@@ -453,6 +524,22 @@ func (m Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyDown:
 		m.searchIdx = clamp(m.searchIdx+1, 0, max(0, len(m.searchResults)-1))
+		return m, nil
+
+	case tea.KeyPgUp, tea.KeyCtrlU:
+		m.searchIdx = clamp(m.searchIdx-m.pageStep(), 0, max(0, len(m.searchResults)-1))
+		return m, nil
+
+	case tea.KeyPgDown, tea.KeyCtrlD:
+		m.searchIdx = clamp(m.searchIdx+m.pageStep(), 0, max(0, len(m.searchResults)-1))
+		return m, nil
+
+	case tea.KeyHome:
+		m.searchIdx = 0
+		return m, nil
+
+	case tea.KeyEnd:
+		m.searchIdx = max(0, len(m.searchResults)-1)
 		return m, nil
 
 	case tea.KeyBackspace:
@@ -652,32 +739,22 @@ func (m Model) handleRSSKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "up", "k":
-		switch m.rss.focus {
-		case rssFocusFeeds:
-			if len(m.rss.feeds) > 0 {
-				m.rss.feedIdx = clamp(m.rss.feedIdx-1, 0, len(m.rss.feeds)-1)
-				m.rss.articleIdx = 0
-			}
-		case rssFocusArticles:
-			if arts := m.rss.currentArticles(); len(arts) > 0 {
-				m.rss.articleIdx = clamp(m.rss.articleIdx-1, 0, len(arts)-1)
-			}
-		}
-		return m, nil
+		return m.moveRSSSelection(-1), nil
 
 	case "down", "j":
-		switch m.rss.focus {
-		case rssFocusFeeds:
-			if len(m.rss.feeds) > 0 {
-				m.rss.feedIdx = clamp(m.rss.feedIdx+1, 0, len(m.rss.feeds)-1)
-				m.rss.articleIdx = 0
-			}
-		case rssFocusArticles:
-			if arts := m.rss.currentArticles(); len(arts) > 0 {
-				m.rss.articleIdx = clamp(m.rss.articleIdx+1, 0, len(arts)-1)
-			}
-		}
-		return m, nil
+		return m.moveRSSSelection(1), nil
+
+	case "pgup", "ctrl+u":
+		return m.moveRSSSelection(-m.pageStep()), nil
+
+	case "pgdown", "ctrl+d":
+		return m.moveRSSSelection(m.pageStep()), nil
+
+	case "home":
+		return m.moveRSSSelection(toStart), nil
+
+	case "end":
+		return m.moveRSSSelection(toEnd), nil
 
 	case "left", "h":
 		m.rss.focus = rssFocusFeeds
@@ -733,6 +810,29 @@ func (m Model) handleRSSKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+
+// moveRSSSelection moves the focused RSS pane's selection by delta rows
+// (clamped); changing feed resets the article cursor to the top.
+func (m Model) moveRSSSelection(delta int) Model {
+	switch m.rss.focus {
+	case rssFocusFeeds:
+		if len(m.rss.feeds) > 0 {
+			m.rss.feedIdx = clamp(m.rss.feedIdx+delta, 0, len(m.rss.feeds)-1)
+			m.rss.articleIdx = 0
+		}
+	case rssFocusArticles:
+		if arts := m.rss.currentArticles(); len(arts) > 0 {
+			m.rss.articleIdx = clamp(m.rss.articleIdx+delta, 0, len(arts)-1)
+		}
+	}
+	return m
+}
+
+// toStart/toEnd are moveSelection deltas big enough to clamp to either end.
+const (
+	toStart = -(1 << 30)
+	toEnd   = 1 << 30
+)
 
 func (m Model) moveSelection(delta int) (tea.Model, tea.Cmd) {
 	switch m.focus {

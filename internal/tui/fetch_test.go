@@ -36,17 +36,27 @@ func press(m Model, t tea.KeyType) (Model, tea.Cmd) {
 }
 
 // pump runs cmd and every follow-up it produces until nothing is left,
-// feeding each message back through Update.
+// feeding each message back through Update (batches are unpacked).
 func pump(t *testing.T, m Model, cmd tea.Cmd) Model {
 	t.Helper()
-	for cmd != nil {
-		msg := cmd()
-		if msg == nil {
-			return m
+	queue := []tea.Cmd{cmd}
+	for len(queue) > 0 {
+		c := queue[0]
+		queue = queue[1:]
+		if c == nil {
+			continue
 		}
-		var next tea.Model
-		next, cmd = m.Update(msg)
+		msg := c()
+		if msg == nil {
+			continue
+		}
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			queue = append(queue, batch...)
+			continue
+		}
+		next, follow := m.Update(msg)
 		m = next.(Model)
+		queue = append(queue, follow)
 	}
 	return m
 }

@@ -39,6 +39,23 @@ func Open(filePath string) (<-chan PlaybackResult, error) {
 	return nil, cmd.Start()
 }
 
+// OpenFolder shows dir in the OS file manager. It deliberately ignores
+// $ANIME_TRACKER_PLAYER: that names a video player, not a folder opener.
+func OpenFolder(dir string) error {
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return fmt.Errorf("folder %q doesn't exist (files deleted?)", dir)
+	}
+	cmd, err := build(runtime.GOOS, dir, "")
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait() // reap the opener; its exit status doesn't matter
+	return nil
+}
+
 // PlaylistResult reports how one file within a playlist launched via
 // OpenPlaylist finished.
 type PlaylistResult struct {

@@ -91,9 +91,26 @@ func scrollingText(s string, n int, selected bool, tick int, peek bool) string {
 
 // nonListRows is how many lines the layout spends on things that aren't
 // list rows: pane title + blank line (2), the blank separator and up to
-// two footer lines (help + status/error) below the panes (3), and up to
-// two scroll indicator lines ("↑ N more" / "↓ N more") within a pane (2).
-const nonListRows = 7
+// two footer lines (help + status/error) below the panes (3), up to two
+// scroll indicator lines ("↑ N more" / "↓ N more") within a pane (2), and
+// the frame's trailing blank line (1, see View).
+const nonListRows = 8
+
+// footerMessageLines counts the message lines the main view's footer shows
+// under its fixed "?: help" line: the error/status, plus one each for a
+// download and a sync job that have something to say.
+func (m Model) footerMessageLines() int {
+	n := 0
+	if m.err != nil || m.statusMsg != "" {
+		n++
+	}
+	for _, j := range []jobStatus{m.fetchJob, m.syncJob} {
+		if j.err != nil || j.text != "" {
+			n++
+		}
+	}
+	return n
+}
 
 // visibleRows returns how many list rows fit in the current terminal
 // height. Falls back to a sane default before the first WindowSizeMsg.
@@ -101,11 +118,22 @@ func (m Model) visibleRows() int {
 	if m.height <= 0 {
 		return 20
 	}
-	n := m.height - nonListRows
+	// nonListRows already leaves room for one footer message; more than
+	// that (an error plus download/sync lines) would push the frame past
+	// the terminal height and Bubble Tea would cut the top off.
+	n := m.height - nonListRows - max(0, m.footerMessageLines()-1)
 	if n < 3 {
 		n = 3
 	}
 	return n
+}
+
+// pageStep is how far PgUp/PgDn move: half the visible rows, like vim's
+// ctrl-d/ctrl-u and bubbles' viewport HalfPageDown. A full page would swap
+// out the whole list at once and lose your place; half keeps the rows
+// around the cursor on screen.
+func (m Model) pageStep() int {
+	return max(1, m.visibleRows()/2)
 }
 
 // visibleWindow returns the [start, end) slice bounds that keep selected
@@ -126,7 +154,17 @@ func visibleWindow(total, selected, maxVisible int) (start, end int) {
 	return start, end
 }
 
+// View renders the current frame. It always ends with an empty line:
+// Bubble Tea's renderer skips lines that didn't change since the last
+// frame, and when a frame gets shorter it then erases everything from the
+// cursor down — which, if the new last line was one of the skipped ones
+// (e.g. "?: help" once an error line below it is dismissed), wipes that
+// line from the screen. A trailing blank line is always safe to erase.
 func (m Model) View() string {
+	return m.view() + "\n"
+}
+
+func (m Model) view() string {
 	if m.helpActive {
 		return m.viewHelp()
 	}
@@ -342,6 +380,12 @@ func (m Model) viewHelp() string {
 
 	section("Navigation", []helpRow{
 		{"↑/↓, j/k", "move selection"},
+		{"PgUp/PgDn", "move selection half a page (also ctrl+u/ctrl+d; works in search and RSS too)"},
+		{"Home/End", "jump to the first/last row (also in search and RSS)"},
+		{"tab", "switch between the series and episodes panes"},
+		{"n", "play the next unwatched episode of the selected series"},
+		{"o", "open the selected series' folder in the file manager"},
+		{"esc", "dismiss the footer's error/status messages"},
 		{"←/→, h/l", "switch between the series and episodes panes"},
 		{"enter", "on a series: focus its episodes  ·  on an episode: open/play it"},
 		{"space", "toggle the selected episode watched/unwatched"},
@@ -356,7 +400,7 @@ func (m Model) viewHelp() string {
 	})
 
 	section("Download from a direct video URL", []helpRow{
-		{"u", "open the download form for the selected series (mask + next episode pre-filled; paste URL, enter)"},
+		{"u", "open the download form for the selected series (mask + next episode pre-filled; link on the clipboard is filled in; enter)"},
 		{"  in the form", "tab/shift+tab: next/prev field · enter: download · esc: cancel"},
 		{"  new series", "tab to \"series\" and type its full name; the mask is derived from it (ctrl+n also works)"},
 		{"  batch", "paste several URLs (space/newline separated): downloaded one after another as episodes N, N+1, N+2…"},

@@ -7,7 +7,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"anime-tracker/internal/clipboard"
 	"anime-tracker/internal/db"
+	"anime-tracker/internal/fetch"
 	"anime-tracker/internal/library"
 	"anime-tracker/internal/player"
 	"anime-tracker/internal/qbt"
@@ -58,6 +60,10 @@ type Model struct {
 	// selected once its series' episode list finishes loading; consumed
 	// (and cleared) by the next episodesLoadedMsg.
 	pendingEpisodeID int64
+
+	// restoreSeriesID is the series that was selected last session; the
+	// first series load selects it (once) instead of the first row.
+	restoreSeriesID int64
 
 	manage manageState
 
@@ -270,7 +276,7 @@ type manageState struct {
 }
 
 func NewModel(store *db.Store, rootDir string) Model {
-	return Model{store: store, rootDir: rootDir, sortMode: db.SortAlphaAsc}
+	return restoreUIState(Model{store: store, rootDir: rootDir, sortMode: db.SortAlphaAsc})
 }
 
 func (m Model) Init() tea.Cmd {
@@ -334,7 +340,10 @@ func (m Model) withFilteredSeries(all []db.SeriesProgress) (Model, tea.Cmd) {
 	var selectedID int64
 	if s, ok := m.selectedSeries(); ok {
 		selectedID = s.ID
+	} else if m.restoreSeriesID != 0 {
+		selectedID = m.restoreSeriesID
 	}
+	m.restoreSeriesID = 0
 	m.allSeries = all
 	m.series = db.FilterSeries(all, m.filter)
 	m.seriesIdx = indexByID(m.series, selectedID, func(s db.SeriesProgress) int64 { return s.ID }, m.seriesIdx)
@@ -479,6 +488,22 @@ func waitForSyncEventCmd(ch <-chan remote.SyncEvent) tea.Cmd {
 			return nil
 		}
 		return syncEventMsg{ch: ch, event: ev}
+	}
+}
+
+func openFolderCmd(dir string) tea.Cmd {
+	return func() tea.Msg {
+		return folderOpenedMsg{dir: dir, err: player.OpenFolder(dir)}
+	}
+}
+
+func readClipboardCmd() tea.Cmd {
+	return func() tea.Msg {
+		text, err := clipboard.Read(context.Background())
+		if err != nil {
+			return clipboardMsg{}
+		}
+		return clipboardMsg{urls: fetch.ExtractURLs(text)}
 	}
 }
 

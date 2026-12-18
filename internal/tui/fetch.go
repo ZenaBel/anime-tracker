@@ -44,6 +44,11 @@ type fetchState struct {
 	// follows the series name (fetch.DeriveMask).
 	maskEdited bool
 
+	// clipNote says the URL box was pre-filled from the clipboard; while
+	// clipFilled is set (nothing typed since), one Backspace clears it all.
+	clipNote   string
+	clipFilled bool
+
 	running bool
 	cancel  context.CancelFunc
 }
@@ -56,7 +61,7 @@ func (f fetchState) fetchFields() []fetchField {
 // asNewSeries switches the overlay from "the selected series" to creating a
 // new one: blank title, default mask, episode 1. The pasted URLs are kept.
 func (f fetchState) asNewSeries() fetchState {
-	return fetchState{active: true, newSeries: true, field: fetchFieldTitle, mask: fetch.DeriveMask(""), episode: "1", urls: f.urls}
+	return fetchState{active: true, newSeries: true, field: fetchFieldTitle, mask: fetch.DeriveMask(""), episode: "1", urls: f.urls, clipNote: f.clipNote, clipFilled: f.clipFilled}
 }
 
 // withDerivedMask re-derives the mask from the series name unless the user
@@ -133,10 +138,10 @@ func (m Model) openFetch() (tea.Model, tea.Cmd) {
 	s, ok := m.selectedSeries()
 	if !ok {
 		m.fetch = fetchState{}.asNewSeries()
-		return m, nil
+		return m, readClipboardCmd()
 	}
 	m.fetch = fetchState{active: true, loading: true, field: fetchFieldURL, title: s.Title, dirPath: s.DirPath, mask: fetch.DeriveMask(s.Title)}
-	return m, loadFetchDefaultsCmd(m.store, s)
+	return m, tea.Batch(loadFetchDefaultsCmd(m.store, s), readClipboardCmd())
 }
 
 // handleFetchKey drives the overlay's inputs.
@@ -165,6 +170,11 @@ func (m Model) handleFetchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.submitFetch()
 
 	case tea.KeyBackspace:
+		if f.field == fetchFieldURL && f.clipFilled {
+			f.urls, f.clipNote, f.clipFilled = "", "", false
+			m.fetch = f
+			return m, nil
+		}
 		if f.field == fetchFieldTitle && !f.newSeries {
 			m.fetch = f.asNewSeries() // editing the series name = starting a new series
 			return m, nil
@@ -193,6 +203,9 @@ func (m Model) handleFetchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if f.field == fetchFieldTitle && !f.newSeries {
 			f = f.asNewSeries() // typing over the series name = starting a new series
+		}
+		if f.field == fetchFieldURL {
+			f.clipFilled = false // typed over/after the pasted links: edit them normally
 		}
 		in := f.input()
 		*in += text
@@ -400,6 +413,9 @@ func (m Model) viewFetch() string {
 	}
 
 	b.WriteString("\n")
+	if f.clipNote != "" {
+		b.WriteString(dimTitle.Render(f.clipNote) + "\n")
+	}
 	b.WriteString(dimTitle.Render("saves as: ") + f.preview())
 	if len(urls) > 1 {
 		b.WriteString(dimTitle.Render(fmt.Sprintf("  (+%d more, numbered consecutively)", len(urls)-1)))
@@ -411,6 +427,9 @@ func (m Model) viewFetch() string {
 		b.WriteString("\n\n")
 	}
 	hint := "tab/shift+tab: field  ·  enter: download  ·  esc: cancel"
+	if f.clipFilled {
+		hint = "backspace: clear the pasted links  ·  " + hint
+	}
 	if !f.newSeries {
 		hint += "  ·  ctrl+n: new series"
 	}

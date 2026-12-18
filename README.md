@@ -60,10 +60,12 @@ or `~/.config/anime-tracker/anime.db`).
 
 ### TUI keys
 
-`↑/↓` or `j/k` move within the focused pane · `←/→` or `h/l` switch panes ·
+`↑/↓` or `j/k` move within the focused pane (`PgUp`/`PgDn` or `ctrl+u`/`ctrl+d` half a page, `Home`/`End` first/last row — also in search and the RSS overlay) · `←/→`, `h/l` or `tab` switch panes ·
 `enter` opens the selected episode in the player (series pane: focuses the
 episode list) · `space` toggles an episode between watched/new · `p` plays
-the rest of the selected series as one playlist · `R` renames the selected
+the rest of the selected series as one playlist · `n` plays just its next unwatched
+episode · `o` opens its folder in the file manager · `esc` dismisses the footer's
+error/status messages · `R` renames the selected
 series/episode (on disk too) · `D` deletes it (on disk too, after a
 confirmation prompt) · `r` rescans the library · `s` cycles sort order
 (az → za → added → watched) · `f`/`F` cycle the series filter forward/back
@@ -124,7 +126,9 @@ next run. If the host answers 403 it probably wants the site's `Referer`:
 per run).
 
 In the TUI press `u`: the overlay is pre-filled for the selected series
-(its saved mask and next episode number) so it's just *paste URL, enter*;
+(its saved mask and next episode number) and with any http(s) link on the
+clipboard (via `wl-paste`, `xclip`, `xsel`, `pbpaste` or PowerShell), so it's
+just *enter*, or *paste URL, enter*;
 paste several URLs (one per line) for a batch. `tab` moves between fields.
 To create a new series, move to the `series:` row and type its full name
 (the mask follows the name as you type; editing the mask by hand stops
@@ -144,6 +148,12 @@ one deletes the real file(s) from disk, not just the tracked entry — there's
 no undo. The same four actions exist as CLI commands (`rename-series`,
 `delete-series`, `rename-episode`, `delete-episode`), each with its own
 `[y/N]` prompt (skip it with `-y`).
+
+### Remembered view
+
+The TUI remembers its sort order, series filter and the selected series
+between launches (stored in the database next to the config; they aren't
+shown by `config show`).
 
 ### Search
 

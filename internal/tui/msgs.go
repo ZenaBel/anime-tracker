@@ -147,6 +147,19 @@ type fetchUpdateMsg struct {
 	update fetchUpdate
 }
 
+// folderOpenedMsg reports the result of opening a series folder in the OS
+// file manager ('o').
+type folderOpenedMsg struct {
+	dir string
+	err error
+}
+
+// clipboardMsg carries the http(s) URLs found on the clipboard when the
+// download form opened; empty if there were none or it couldn't be read.
+type clipboardMsg struct {
+	urls []string
+}
+
 type syncEventMsg struct {
 	ch    <-chan remote.SyncEvent
 	event remote.SyncEvent

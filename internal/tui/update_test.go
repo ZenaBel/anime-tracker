@@ -187,3 +187,46 @@ func TestFilterKey_CyclesAndKeepsSelection(t *testing.T) {
 		t.Errorf("after F from all, filter = %v, want deleted (wrap)", m.filter)
 	}
 }
+
+func TestPageKeys_MoveByHalfAPageAndClamp(t *testing.T) {
+	var eps []db.Episode
+	for i := 1; i <= 100; i++ {
+		eps = append(eps, db.Episode{ID: int64(i)})
+	}
+	m := Model{episodes: eps, focus: focusEpisodes, height: 20}
+	page := m.pageStep()
+	if page < 1 || page*2 > m.visibleRows() {
+		t.Fatalf("page step %d should be at most half of %d visible rows", page, m.visibleRows())
+	}
+
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	m = next.(Model)
+	if m.episodeIdx != page {
+		t.Errorf("after PgDn episodeIdx = %d, want %d", m.episodeIdx, page)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyPgUp})
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyPgUp})
+	m = next.(Model)
+	if m.episodeIdx != 0 {
+		t.Errorf("PgUp past the top should clamp to 0, got %d", m.episodeIdx)
+	}
+	for i := 0; i < 20; i++ {
+		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+		m = next.(Model)
+	}
+	if m.episodeIdx != len(eps)-1 {
+		t.Errorf("PgDn past the end should clamp to %d, got %d", len(eps)-1, m.episodeIdx)
+	}
+
+	// RSS articles pane pages the same way.
+	var arts []qbt.RSSArticle
+	for i := 0; i < 50; i++ {
+		arts = append(arts, qbt.RSSArticle{ID: string(rune('a' + i))})
+	}
+	m = Model{height: 20, rss: rssState{active: true, focus: rssFocusArticles, feeds: []rssFeedGroup{{Name: "F", Articles: arts}}}}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyPgDown})
+	if got := next.(Model).rss.articleIdx; got != page {
+		t.Errorf("RSS PgDn articleIdx = %d, want %d", got, page)
+	}
+}
