@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"anime-tracker/internal/db"
+	"anime-tracker/internal/fetch"
+	"anime-tracker/internal/remote"
 )
 
 func keys(m Model, s string) Model {
@@ -85,8 +88,8 @@ func TestFetchOverlay_NewSeriesThenNextEpisode(t *testing.T) {
 		t.Fatalf("after submit: err=%v state=%+v", m.err, m.fetch)
 	}
 	m = pump(t, m, cmd)
-	if m.fetch.running || m.err != nil {
-		t.Fatalf("after run: err=%v running=%v status=%q", m.err, m.fetch.running, m.statusMsg)
+	if m.fetch.running || m.err != nil || m.fetchJob.err != nil {
+		t.Fatalf("after run: err=%v job=%+v running=%v", m.err, m.fetchJob, m.fetch.running)
 	}
 	if _, err := os.Stat(filepath.Join(root, "Show", "Show_[01].mp4")); err != nil {
 		t.Fatal(err)
@@ -105,8 +108,8 @@ func TestFetchOverlay_NewSeriesThenNextEpisode(t *testing.T) {
 	m = keys(m, srv.URL+"/b.mp4 "+srv.URL+"/c.mp4") // two URLs -> episodes 2 and 3
 	m, cmd = press(m, tea.KeyEnter)
 	m = pump(t, m, cmd)
-	if m.err != nil {
-		t.Fatal(m.err)
+	if m.err != nil || m.fetchJob.err != nil {
+		t.Fatal(m.err, m.fetchJob.err)
 	}
 	for _, name := range []string{"Show_[02].mp4", "Show_[03].mp4"} {
 		if _, err := os.Stat(filepath.Join(root, "Show", name)); err != nil {
@@ -195,5 +198,52 @@ func TestFetchOverlay_TypingOnSeriesRowStartsNewSeries(t *testing.T) {
 	}
 	if m.fetch.urls != "http://x/a.mp4" {
 		t.Errorf("pasted URL was lost: %q", m.fetch.urls)
+	}
+}
+
+// A qBittorrent failure (sync can't log in) must neither hide nor be hidden
+// by a URL download that's progressing at the same time.
+func TestJobsDontClobberEachOther(t *testing.T) {
+	conn, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	m := NewModel(db.NewStore(conn), t.TempDir())
+	m.width = 120
+
+	ch := make(chan fetchUpdate)
+	m.fetch.running = true
+	next, _ := m.Update(fetchUpdateMsg{ch: ch, update: fetchUpdate{ev: fetch.BatchEvent{Index: 0, Total: 1, FileName: "Show_[01].mp4", Progress: &fetch.Progress{Done: 50, Total: 100}}}})
+	m = next.(Model)
+
+	m.syncing = true
+	syncErr := fmt.Errorf(`logging in: dial tcp 192.168.50.12:8083: i/o timeout (after 3 attempts)`)
+	next, _ = m.Update(syncEventMsg{event: remote.SyncEvent{Done: true, Err: syncErr}})
+	m = next.(Model)
+	if m.syncing {
+		t.Error("a finished (failed) sync must release the guard")
+	}
+
+	// More fetch progress arrives after the sync error.
+	next, _ = m.Update(fetchUpdateMsg{ch: ch, update: fetchUpdate{ev: fetch.BatchEvent{Index: 0, Total: 1, FileName: "Show_[01].mp4", Progress: &fetch.Progress{Done: 80, Total: 100}}}})
+	m = next.(Model)
+
+	v := m.View()
+	if !strings.Contains(v, "sync error: logging in") {
+		t.Errorf("sync error missing from footer:\n%s", v)
+	}
+	if !strings.Contains(v, "fetching [1/1]") || !strings.Contains(v, "80%") {
+		t.Errorf("download progress hidden by the sync error:\n%s", v)
+	}
+	if m.err != nil {
+		t.Errorf("background job errors must not use the global error slot: %v", m.err)
+	}
+
+	// S while a sync is already running doesn't start a second one.
+	m.syncing = true
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'S'}})
+	if cmd != nil {
+		t.Error("second S while syncing should be a no-op")
 	}
 }

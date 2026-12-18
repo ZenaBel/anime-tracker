@@ -255,19 +255,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case syncEventMsg:
 		ev := msg.event
 		if !ev.Done {
-			m.statusMsg = fmt.Sprintf("syncing %s: %d%% (%s)", truncate(ev.TorrentName, 40), ev.Progress.Percent, ev.Progress.Rate)
+			m.syncJob = m.syncJob.set(fmt.Sprintf("syncing %s: %d%% (%s)", truncate(ev.TorrentName, 40), ev.Progress.Percent, ev.Progress.Rate))
 			return m, waitForSyncEventCmd(msg.ch)
 		}
+		m.syncing = false
 		if ev.Err != nil {
-			m.err = ev.Err
-			m.statusMsg = ""
+			m.syncJob = m.syncJob.fail(ev.Err)
 			return m, nil
 		}
-		m.err = nil
 		res := ev.Result
-		m.statusMsg = fmt.Sprintf("sync: %d synced, %d failed, %d still downloading", len(res.Synced), len(res.Failed), res.Pending)
+		m.syncJob = m.syncJob.set(fmt.Sprintf("sync: %d synced, %d failed, %d still downloading", len(res.Synced), len(res.Failed), res.Pending))
 		if len(res.Failed) > 0 {
-			m.err = fmt.Errorf("sync-downloads: %s", strings.Join(res.Failed, "; "))
+			m.syncJob = m.syncJob.fail(fmt.Errorf("sync-downloads: %s", strings.Join(res.Failed, "; ")))
 		}
 		if res.Scanned {
 			return m, loadSeriesCmd(m.store, m.sortMode)
@@ -335,8 +334,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.cancelFetch()
 
 	case "S":
-		m.statusMsg = "syncing downloads..."
-		m.err = nil
+		if m.syncing {
+			m.syncJob = m.syncJob.set("sync already running...")
+			return m, nil
+		}
+		m.syncing = true
+		m.syncJob = m.syncJob.set("syncing downloads...")
 		return m, syncDownloadsCmd(m.store, m.rootDir)
 
 	case "p":

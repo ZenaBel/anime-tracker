@@ -72,6 +72,12 @@ type Model struct {
 
 	fetch fetchState
 
+	// Background jobs each get their own status line and error, so one
+	// failing (e.g. qBittorrent unreachable during sync) never hides or
+	// clobbers another's progress (a running URL download).
+	fetchJob, syncJob jobStatus
+	syncing           bool
+
 	helpActive bool
 
 	// scrollTick advances on every scrollTickMsg (see scrollTickCmd) and
@@ -85,6 +91,16 @@ type Model struct {
 	// bounce cycle.
 	peekTail bool
 }
+
+// jobStatus is what a background job (URL download, torrent sync) shows in
+// the footer: its progress/result text, or the error that stopped it.
+type jobStatus struct {
+	text string
+	err  error
+}
+
+func (j jobStatus) set(text string) jobStatus { return jobStatus{text: text} }
+func (j jobStatus) fail(err error) jobStatus  { return jobStatus{err: err} }
 
 // scrollTickInterval controls how often the selected row's scrolling-text
 // animation advances (see scrollingText in view.go).

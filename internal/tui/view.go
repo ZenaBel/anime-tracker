@@ -160,6 +160,18 @@ func (m Model) View() string {
 		footer.WriteString(m.statusMsg)
 	}
 
+	for _, job := range []struct {
+		name string
+		st   jobStatus
+	}{{"download", m.fetchJob}, {"sync", m.syncJob}} {
+		switch {
+		case job.st.err != nil:
+			footer.WriteString("\n" + errStyle.Render(job.name+" error: "+job.st.err.Error()))
+		case job.st.text != "":
+			footer.WriteString("\n" + job.st.text)
+		}
+	}
+
 	return body + "\n\n" + footer.String()
 }
 

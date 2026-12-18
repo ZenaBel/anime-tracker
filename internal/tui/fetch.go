@@ -126,7 +126,7 @@ func (f fetchState) preview() string {
 
 func (m Model) openFetch() (tea.Model, tea.Cmd) {
 	if m.fetch.running {
-		m.statusMsg = "a download is already running (X cancels it)"
+		m.fetchJob = m.fetchJob.set("a download is already running (X cancels it)")
 		return m, nil
 	}
 	m.err = nil
@@ -236,7 +236,7 @@ func (m Model) submitFetch() (tea.Model, tea.Cmd) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.err = nil
 	m.fetch = fetchState{running: true, cancel: cancel}
-	m.statusMsg = fmt.Sprintf("starting download of %d file(s)...", len(urls))
+	m.fetchJob = m.fetchJob.set(fmt.Sprintf("starting download of %d file(s)...", len(urls)))
 	return m, startFetchCmd(ctx, m.store, m.rootDir, req, urls)
 }
 
@@ -245,7 +245,7 @@ func (m Model) submitFetch() (tea.Model, tea.Cmd) {
 func (m Model) cancelFetch() (tea.Model, tea.Cmd) {
 	if m.fetch.running && m.fetch.cancel != nil {
 		m.fetch.cancel()
-		m.statusMsg = "cancelling download..."
+		m.fetchJob = m.fetchJob.set("cancelling download...")
 	}
 	return m, nil
 }
@@ -310,11 +310,11 @@ func (m Model) onFetchUpdate(msg fetchUpdateMsg) (tea.Model, tea.Cmd) {
 	if !u.done {
 		switch {
 		case u.ev.Progress != nil:
-			m.statusMsg = fmt.Sprintf("fetching [%d/%d] %s: %s  (X: cancel)", u.ev.Index+1, u.ev.Total, truncate(u.ev.FileName, 40), u.ev.Progress)
+			m.fetchJob = m.fetchJob.set(fmt.Sprintf("fetching [%d/%d] %s: %s  (X: cancel)", u.ev.Index+1, u.ev.Total, truncate(u.ev.FileName, 40), u.ev.Progress))
 		case u.ev.Result != nil:
-			m.statusMsg = fmt.Sprintf("saved %s", filepath.Base(u.ev.Result.FilePath))
+			m.fetchJob = m.fetchJob.set(fmt.Sprintf("saved %s", filepath.Base(u.ev.Result.FilePath)))
 		default:
-			m.statusMsg = fmt.Sprintf("fetching [%d/%d] %s...  (X: cancel)", u.ev.Index+1, u.ev.Total, truncate(u.ev.FileName, 40))
+			m.fetchJob = m.fetchJob.set(fmt.Sprintf("fetching [%d/%d] %s...  (X: cancel)", u.ev.Index+1, u.ev.Total, truncate(u.ev.FileName, 40)))
 		}
 		return m, waitForFetchCmd(msg.ch)
 	}
@@ -322,13 +322,11 @@ func (m Model) onFetchUpdate(msg fetchUpdateMsg) (tea.Model, tea.Cmd) {
 	m.fetch = fetchState{}
 	switch {
 	case errors.Is(u.err, context.Canceled):
-		m.statusMsg = fmt.Sprintf("download cancelled after %d file(s) — a partial file is kept and resumes next time", len(u.results))
+		m.fetchJob = m.fetchJob.set(fmt.Sprintf("download cancelled after %d file(s) — a partial file is kept and resumes next time", len(u.results)))
 	case u.err != nil:
-		m.err = u.err
-		m.statusMsg = ""
+		m.fetchJob = m.fetchJob.fail(u.err)
 	default:
-		m.err = nil
-		m.statusMsg = fmt.Sprintf("downloaded %d episode(s) into %s", len(u.results), u.results[len(u.results)-1].Title)
+		m.fetchJob = m.fetchJob.set(fmt.Sprintf("downloaded %d episode(s) into %s", len(u.results), u.results[len(u.results)-1].Title))
 	}
 	if len(u.results) > 0 {
 		return m, loadSeriesCmd(m.store, m.sortMode)
