@@ -27,6 +27,8 @@ func TestParseEpisodeNumber(t *testing.T) {
 		{"Mob Psycho 100 II - 05.mkv", intPtr(5)},
 		{"Aishiteru_Game_wo_Owarasetai_[01]_[HEVC].mkv", intPtr(1)},
 		{"Grand_Blue_Season_2_[11]_[HEVC].mkv", intPtr(11)},
+		{"Aishiteru_Game_wo_Owarasetai_[5]_[HEVC].mp4", intPtr(5)},
+		{"Tensei_Slime_3_[105]_[HEVC].mp4", intPtr(105)},
 		{"Golden_Kamuy_[09]_[AniLibria_TV]_[HDTV-Rip_720p].mkv", intPtr(9)},
 		{"Class_no_Daikirai_na_Joshi_[01]_[AniLibria]_[WEBRip_1080p].mkv", intPtr(1)},
 	}

@@ -125,6 +125,28 @@ type syncDownloadsStartedMsg struct {
 // syncEventMsg carries one event read off a syncDownloadsStartedMsg's
 // channel — either a progress tick or (event.Done) the final result — with
 // ch carried forward so the handler can keep draining it.
+// fetchDefaultsMsg carries the saved mask and next episode number used to
+// pre-fill the download-by-URL overlay for an existing series.
+type fetchDefaultsMsg struct {
+	seriesID int64
+	mask     string
+	next     int
+	err      error
+}
+
+// fetchStartedMsg reports that a background URL download batch has begun;
+// ch streams its progress and final result.
+type fetchStartedMsg struct {
+	ch <-chan fetchUpdate
+}
+
+// fetchUpdateMsg carries one update read off a fetchStartedMsg's channel,
+// with ch carried forward so the handler can keep draining it.
+type fetchUpdateMsg struct {
+	ch     <-chan fetchUpdate
+	update fetchUpdate
+}
+
 type syncEventMsg struct {
 	ch    <-chan remote.SyncEvent
 	event remote.SyncEvent

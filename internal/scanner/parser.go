@@ -9,6 +9,7 @@ var (
 	reSxxExx      = regexp.MustCompile(`(?i)s(\d{1,2})e(\d{1,3})`)
 	reDashTrail   = regexp.MustCompile(`\s-\s*(\d{1,3})(?:v\d+)?(?:\.\d+)?(?:\s|\.|\[|\(|$)`)
 	reDashLead    = regexp.MustCompile(`^\[.*?\]\s*(?:.*?\s)?(\d{1,3})\s*-\s`)
+	reBracketNum  = regexp.MustCompile(`\[(\d{1,4})\]`)
 	reEpisodeWord = regexp.MustCompile(`(?i)\bep?(?:isode)?\.?\s*(\d{1,4})\b`)
 	reFallbackNum = regexp.MustCompile(`\b(\d{2,4})\b`)
 )
@@ -33,6 +34,11 @@ func ParseEpisodeNumber(filename string) *int {
 		return atoiPtr(m[1])
 	}
 
+	for _, m := range reBracketNum.FindAllStringSubmatch(filename, -1) {
+		if !isExcludedToken(m[1]) {
+			return atoiPtr(m[1])
+		}
+	}
 	if m := reEpisodeWord.FindStringSubmatch(filename); m != nil {
 		return atoiPtr(m[1])
 	}

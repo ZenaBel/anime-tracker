@@ -57,6 +57,7 @@ func init() {
 	rootCmd.AddCommand(deleteEpisodeCmd)
 	rootCmd.AddCommand(configCmd)
 	rootCmd.AddCommand(downloadCmd)
+	rootCmd.AddCommand(fetchCmd)
 	rootCmd.AddCommand(syncDownloadsCmd)
 	rootCmd.AddCommand(rssListCmd)
 	rootCmd.AddCommand(rssDownloadCmd)

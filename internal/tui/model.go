@@ -70,6 +70,8 @@ type Model struct {
 
 	rss rssState
 
+	fetch fetchState
+
 	helpActive bool
 
 	// scrollTick advances on every scrollTickMsg (see scrollTickCmd) and

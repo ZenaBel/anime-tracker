@@ -142,6 +142,9 @@ func (m Model) View() string {
 	if m.rss.active {
 		return m.viewRSS()
 	}
+	if m.fetch.active {
+		return m.viewFetch()
+	}
 
 	left := m.viewSeriesPane()
 	right := m.viewEpisodesPane()
@@ -338,6 +341,14 @@ func (m Model) viewHelp() string {
 		{"R", "rename the selected series or episode (renames the file/folder too)"},
 		{"D", "delete permanently: file(s) on disk and the database record"},
 		{"d", "delete a series' files but keep its record and watch history (series pane)"},
+	})
+
+	section("Download from a direct video URL", []helpRow{
+		{"u", "open the download form for the selected series (mask + next episode pre-filled; paste URL, enter)"},
+		{"  in the form", "tab/shift+tab: next/prev field · enter: download · esc: cancel"},
+		{"  new series", "tab to \"series\" and type its full name; the mask is derived from it (ctrl+n also works)"},
+		{"  batch", "paste several URLs (space/newline separated): downloaded one after another as episodes N, N+1, N+2…"},
+		{"X", "cancel a running URL download (the partial file resumes next time)"},
 	})
 
 	section("Other", []helpRow{

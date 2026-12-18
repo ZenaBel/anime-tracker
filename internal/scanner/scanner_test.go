@@ -209,3 +209,26 @@ func TestScan_UnreadableSeriesDirIsSkippedNotMassWatched(t *testing.T) {
 		t.Fatalf("Watched = %d, want 0 (must not mass-mark watched)", all[0].Watched)
 	}
 }
+
+// Episodes fetched from direct video URLs are usually .mp4; the scanner
+// must pick them up alongside .mkv ones (and keep ignoring other files).
+func TestScan_TracksMp4AlongsideMkv(t *testing.T) {
+	root := t.TempDir()
+	store := newTestStore(t)
+	seriesDir := filepath.Join(root, "Frieren")
+	if err := os.MkdirAll(seriesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(seriesDir, "Frieren - 01.mkv"))
+	writeFile(t, filepath.Join(seriesDir, "Frieren - 02.MP4"))
+	writeFile(t, filepath.Join(seriesDir, "Frieren - 03.mp4.part"))
+	writeFile(t, filepath.Join(seriesDir, "notes.txt"))
+
+	res, err := Scan(context.Background(), store, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.NewEpisodes != 2 {
+		t.Fatalf("NewEpisodes = %d, want 2 (.mkv and .mp4 only)", res.NewEpisodes)
+	}
+}

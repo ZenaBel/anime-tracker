@@ -3,7 +3,7 @@
 A single-binary CLI + TUI for tracking which anime episodes you've watched.
 
 Point it at a directory where each top-level subfolder is a series and
-contains `.mkv` episode files directly (no season subfolders). It tracks
+contains `.mkv` or `.mp4` episode files directly (no season subfolders). It tracks
 episodes in a local SQLite database. Deleting an episode file (the usual
 "I watched it, clean it up" workflow) is what marks it watched — no need to
 tell the tool anything.
@@ -43,6 +43,7 @@ anime-tracker config set <key> [value]             # configure remote qBittorren
 anime-tracker config show                          # print current config (password masked)
 anime-tracker config unset <key>
 anime-tracker download <series-query> <magnet-or-torrent-url>   # queue a download on the remote qBittorrent
+anime-tracker fetch <series> <url>...              # download episodes from direct video URLs (see below)
 anime-tracker sync-downloads [--dry-run]           # pull finished remote downloads into the library + rescan
 anime-tracker rss [--all]                          # list RSS articles qBittorrent's RSS reader has fetched
 anime-tracker rss-download <article-number> [series-query]   # download one listed article
@@ -70,11 +71,65 @@ confirmation prompt) · `r` rescans the library · `s` cycles sort order
 series whose files were deleted, `deleted` shows only those) · `/` opens search · `c` opens the settings
 overlay (qBittorrent/SSH config — see below) · `g` opens the RSS overlay
 (browse/download articles qBittorrent's RSS reader has fetched — see below)
-· `S` runs `sync-downloads` (see below) and refreshes the panes if
+· `u` downloads episodes from direct URLs (see below) · `S` runs `sync-downloads` (see below) and refreshes the panes if
 anything came in · `ctrl+e` toggles jumping straight to the tail of the
 selected row's name when it's too long to fit its column and gets
 truncated/scrolled (e.g. to read an RSS article title's codec tag —
 AVC/HEVC — without waiting out the auto-scroll) · `q` quits.
+
+### Downloading from direct video URLs
+
+`fetch` downloads straight over HTTP(S) into the library — no torrent
+client involved. Set the series name and the episode file-name mask once;
+afterwards only the URL changes, and the episode number is filled in for
+you:
+
+```sh
+# first episode: create the series (name it once)
+anime-tracker fetch --create "Aishiteru Game wo Owarasetai - AniLiberty [WEB-DL 1080p HEVC]" <url-of-ep-1>
+# every later episode: just the URL (-> ..._[02]_[HEVC].mp4, then [03], ...)
+anime-tracker fetch aishiteru <url-of-ep-2>
+# a batch: several URLs in one command, downloaded one after another
+# as episodes 3, 4, 5 (numbering continues from the last tracked episode)
+anime-tracker fetch aishiteru <url-3> <url-4> <url-5>
+```
+
+The episode mask is derived from the series name, so there's nothing else to
+configure: for `Aishiteru Game wo Owarasetai - AniLiberty [WEB-DL 1080p HEVC]`
+the files are `Aishiteru_Game_wo_Owarasetai_[01]_[HEVC].mp4` — the title
+before ` - Source [tags]` with underscores, the episode in brackets, and the
+codec (HEVC/AVC/x265/…) picked out of the tags (omitted if there is none).
+A name without trailing `[tags]` is used whole (`Frieren` →
+`Frieren_[01].mp4`, and `Foo - Bar` stays `Foo_-_Bar_[01]`).
+
+Don't want to spell the codec out? Put an empty `[]` at the end of the name,
+e.g. `Doumo Suki na Hito - NDA Studio []`: the ` - Studio` part is dropped and
+the codec is read from the downloaded file itself (HEVC/AVC/AV1/VP9, from
+its MP4/MKV headers — no ffprobe needed), giving
+`Doumo_Suki_na_Hito_[01]_[HEVC].mp4`. That's the `{codec}` placeholder, which
+also works in a hand-written `-m` mask; if the file's codec can't be read
+it's named `[unknown]`. To use a different scheme, pass `-m` with placeholders:
+`{n}` episode number, `{n:02}` zero-padded (any width), `{title}` series
+title; the extension may be omitted and is then taken from the URL. The
+mask used is saved per series. The
+next number is one past the highest episode already tracked — watched
+episodes whose files you deleted still count — and `-e N` overrides it
+(for a batch, it's the first URL's number). `--dry-run` prints the file
+names without downloading, `--force` overwrites an existing file.
+
+Downloads are written to `<name>.part` and renamed when complete, so an
+interrupted one (ctrl+c, lost connection) resumes where it stopped on the
+next run. If the host answers 403 it probably wants the site's `Referer`:
+`anime-tracker config set fetch.referer https://<site>/` (or `--referer`
+per run).
+
+In the TUI press `u`: the overlay is pre-filled for the selected series
+(its saved mask and next episode number) so it's just *paste URL, enter*;
+paste several URLs (one per line) for a batch. `tab` moves between fields.
+To create a new series, move to the `series:` row and type its full name
+(the mask follows the name as you type; editing the mask by hand stops
+that). Progress shows in the status line while you keep browsing, and `X`
+cancels it.
 
 ### Renaming / deleting
 

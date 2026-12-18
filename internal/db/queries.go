@@ -163,6 +163,25 @@ func (s *Store) UpsertSeries(ctx context.Context, title, dirPath string) (int64,
 	return id, false, nil
 }
 
+// SeriesFetchMask returns the episode file-name mask a series was last
+// downloaded with (see internal/fetch), or "" if none was ever saved.
+func (s *Store) SeriesFetchMask(ctx context.Context, seriesID int64) (string, error) {
+	var mask sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT fetch_mask FROM series WHERE id = ?`, seriesID).Scan(&mask)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("querying fetch mask: %w", err)
+	}
+	return mask.String, nil
+}
+
+// SetSeriesFetchMask remembers mask as seriesID's episode file-name mask.
+func (s *Store) SetSeriesFetchMask(ctx context.Context, seriesID int64, mask string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE series SET fetch_mask = ? WHERE id = ?`, mask, seriesID); err != nil {
+		return fmt.Errorf("saving fetch mask: %w", err)
+	}
+	return nil
+}
+
 // MarkSeriesFilesDeleted records that a series' files were removed from
 // disk (via DeleteSeriesFiles) while its database record was kept.
 func (s *Store) MarkSeriesFilesDeleted(ctx context.Context, seriesID int64) error {

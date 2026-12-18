@@ -17,7 +17,21 @@ type Result struct {
 	SkippedSeries []string
 }
 
-// Scan walks rootDir (series subdirectories each containing .mkv files
+// VideoExts are the file extensions the scanner tracks as episodes.
+var VideoExts = []string{".mkv", ".mp4"}
+
+// IsVideoFile reports whether name has one of VideoExts (case-insensitive).
+func IsVideoFile(name string) bool {
+	ext := filepath.Ext(name)
+	for _, e := range VideoExts {
+		if strings.EqualFold(ext, e) {
+			return true
+		}
+	}
+	return false
+}
+
+// Scan walks rootDir (series subdirectories each containing .mkv/.mp4 files
 // directly) and syncs what it finds into store. A series directory that
 // becomes unreadable mid-scan is skipped (not diffed) rather than having
 // its episodes mass-marked watched.
@@ -40,21 +54,21 @@ func Scan(ctx context.Context, store *db.Store, rootDir string) (Result, error) 
 			continue
 		}
 
-		var mkvFiles []os.DirEntry
+		var videoFiles []os.DirEntry
 		for _, f := range files {
-			if !f.IsDir() && strings.EqualFold(filepath.Ext(f.Name()), ".mkv") {
-				mkvFiles = append(mkvFiles, f)
+			if !f.IsDir() && IsVideoFile(f.Name()) {
+				videoFiles = append(videoFiles, f)
 			}
 		}
 
-		// A top-level directory with no .mkv files and no prior history
+		// A top-level directory with no video files and no prior history
 		// isn't a series (e.g. a "torrents" folder full of .torrent files
 		// sitting next to the series folders) — don't track it.
 		_, alreadyTracked, err := store.SeriesIDByDirPath(ctx, seriesDir)
 		if err != nil {
 			return res, fmt.Errorf("checking series %q: %w", e.Name(), err)
 		}
-		if !alreadyTracked && len(mkvFiles) == 0 {
+		if !alreadyTracked && len(videoFiles) == 0 {
 			continue
 		}
 
@@ -67,7 +81,7 @@ func Scan(ctx context.Context, store *db.Store, rootDir string) (Result, error) 
 		}
 
 		var seen []string
-		for _, f := range mkvFiles {
+		for _, f := range videoFiles {
 			fp := filepath.Join(seriesDir, f.Name())
 			info, err := f.Info()
 			if err != nil {

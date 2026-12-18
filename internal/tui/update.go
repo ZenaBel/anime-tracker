@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -37,6 +38,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.rss.active {
 			return m.handleRSSKey(msg)
+		}
+		if m.fetch.active {
+			return m.handleFetchKey(msg)
 		}
 		return m.handleKey(msg)
 
@@ -223,6 +227,28 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case fetchDefaultsMsg:
+		// Ignore a stale reply (overlay closed, or switched to a new series).
+		if !m.fetch.active || !m.fetch.loading || msg.seriesID == 0 {
+			return m, nil
+		}
+		m.fetch.loading = false
+		if msg.err != nil {
+			m.err = msg.err
+			return m, nil
+		}
+		if msg.mask != "" {
+			m.fetch.mask = msg.mask
+		}
+		m.fetch.episode = strconv.Itoa(msg.next)
+		return m, nil
+
+	case fetchStartedMsg:
+		return m, waitForFetchCmd(msg.ch)
+
+	case fetchUpdateMsg:
+		return m.onFetchUpdate(msg)
+
 	case syncDownloadsStartedMsg:
 		return m, waitForSyncEventCmd(msg.ch)
 
@@ -301,6 +327,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "g":
 		m.rss = rssState{active: true, loading: true}
 		return m, loadRSSArticlesCmd(m.store)
+
+	case "u":
+		return m.openFetch()
+
+	case "X":
+		return m.cancelFetch()
 
 	case "S":
 		m.statusMsg = "syncing downloads..."
