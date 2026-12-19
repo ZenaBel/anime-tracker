@@ -133,7 +133,12 @@ func Run(ctx context.Context, store *db.Store, libraryRoot string, req Request, 
 	if err := os.MkdirAll(plan.Dir, 0o755); err != nil {
 		return Result{}, fmt.Errorf("creating series folder: %w", err)
 	}
-	if err := Download(ctx, nil, req.URL, referer, dest, onProgress); err != nil {
+	if IsHLS(req.URL) {
+		err = DownloadHLS(ctx, req.URL, referer, dest, onProgress)
+	} else {
+		err = Download(ctx, nil, req.URL, referer, dest, onProgress)
+	}
+	if err != nil {
 		return Result{}, err
 	}
 	if needsCodec {

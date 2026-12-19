@@ -128,6 +128,12 @@ episodes whose files you deleted still count — and `-e N` overrides it
 (for a batch, it's the first URL's number). `--dry-run` prints the file
 names without downloading, `--force` overwrites an existing file.
 
+HLS streams work too: give the `.m3u8` playlist URL (e.g.
+`https://ashdi.vip/.../hls/1080/.../index.m3u8`) like any other. The segments
+are fetched and remuxed without re-encoding into a `.mkv`, so this needs
+`ffmpeg` in `PATH`. An interrupted HLS download starts over (ffmpeg can't
+resume), and progress is an estimate from the stream's duration.
+
 Downloads are written to `<name>.part` and renamed when complete, so an
 interrupted one (ctrl+c, lost connection) resumes where it stopped on the
 next run. If the host answers 403 it probably wants the site's `Referer`:

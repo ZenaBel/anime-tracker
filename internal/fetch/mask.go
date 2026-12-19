@@ -135,8 +135,12 @@ func RenderMask(mask, title string, n int, urlExt, codec string) (string, error)
 }
 
 // URLExt returns the video extension of rawURL's path (".mp4" by default
-// when the URL has none or an unknown one).
+// when the URL has none or an unknown one; ".mkv" for an HLS playlist, which
+// is remuxed into Matroska).
 func URLExt(rawURL string) string {
+	if IsHLS(rawURL) {
+		return HLSExt
+	}
 	if u, err := url.Parse(rawURL); err == nil {
 		if ext := strings.ToLower(path.Ext(u.Path)); scanner.IsVideoFile("x"+ext) && ext != "" {
 			return ext
