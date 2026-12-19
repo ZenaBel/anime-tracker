@@ -393,6 +393,13 @@ func (m Model) viewHelp() string {
 		{"ctrl+e", "toggle jumping straight to the tail of a truncated name (e.g. RSS codec tags)"},
 	})
 
+	section("Mouse", []helpRow{
+		{"click", "select a row or focus a pane (search: jump to the result; click anywhere closes this help)"},
+		{"double-click", "series: focus its episodes  ·  episode: play  ·  settings: edit  ·  RSS: open feed / download article"},
+		{"right-click", "episode: toggle watched  ·  RSS: mark article/feed read"},
+		{"wheel", "scroll the list under the pointer (hold shift to select text)"},
+	})
+
 	section("Library management", []helpRow{
 		{"R", "rename the selected series or episode (renames the file/folder too)"},
 		{"D", "delete permanently: file(s) on disk and the database record"},

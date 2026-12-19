@@ -22,6 +22,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.scrollTick++
 		return m, scrollTickCmd()
 
+	case tea.MouseMsg:
+		return m.handleMouse(msg)
+
 	case tea.KeyMsg:
 		if m.helpActive {
 			m.helpActive = false

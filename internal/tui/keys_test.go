@@ -5,11 +5,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"anime-tracker/internal/db"
 	"anime-tracker/internal/fetch"
+	"anime-tracker/internal/search"
 )
 
 func sendKey(m Model, k tea.KeyMsg) (Model, tea.Cmd) {
@@ -227,5 +229,153 @@ func TestMainViewFitsTerminalWithFooterMessages(t *testing.T) {
 	}
 	if !strings.HasSuffix(m.View(), "\n") {
 		t.Error("frames must end with a blank line (see View)")
+	}
+}
+
+func click(x, y int, b tea.MouseButton) tea.MouseMsg {
+	return tea.MouseMsg{X: x, Y: y, Button: b, Action: tea.MouseActionPress}
+}
+
+func sendMouse(m Model, ev tea.MouseMsg) (Model, tea.Cmd) {
+	next, cmd := m.Update(ev)
+	return next.(Model), cmd
+}
+
+func mouseModel() Model {
+	m := listModel(10)
+	m.focus = focusSeries
+	for i := 1; i <= 5; i++ {
+		m.series = append(m.series, db.SeriesProgress{ID: int64(i)})
+	}
+	return m
+}
+
+func TestMouseClickSelectsRowAndFocusesPane(t *testing.T) {
+	m := mouseModel()
+	// Rows start on line 2 (title + blank), so y=4 is the third row.
+	m, _ = sendMouse(m, click(rightPaneStart(), 4, tea.MouseButtonLeft))
+	if m.focus != focusEpisodes || m.episodeIdx != 2 {
+		t.Fatalf("click on episode row: focus=%v idx=%d, want episodes/2", m.focus, m.episodeIdx)
+	}
+	m, cmd := sendMouse(m, click(5, 3, tea.MouseButtonLeft))
+	if m.focus != focusSeries || m.seriesIdx != 1 {
+		t.Fatalf("click on series row: focus=%v idx=%d, want series/1", m.focus, m.seriesIdx)
+	}
+	if cmd == nil {
+		t.Error("selecting another series should reload its episodes")
+	}
+}
+
+func TestMouseClickOutsideRowsOnlyFocuses(t *testing.T) {
+	m := mouseModel()
+	m, _ = sendMouse(m, click(rightPaneStart(), 0, tea.MouseButtonLeft)) // the pane title
+	if m.focus != focusEpisodes || m.episodeIdx != 0 {
+		t.Errorf("title click: focus=%v idx=%d", m.focus, m.episodeIdx)
+	}
+	m, _ = sendMouse(m, click(5, 40, tea.MouseButtonLeft)) // far below the last row
+	if m.focus != focusSeries || m.seriesIdx != 0 {
+		t.Errorf("blank-area click: focus=%v idx=%d", m.focus, m.seriesIdx)
+	}
+}
+
+func TestMouseDoubleClickSeriesFocusesEpisodes(t *testing.T) {
+	m := mouseModel()
+	m, _ = sendMouse(m, click(5, 2, tea.MouseButtonLeft))
+	if m.focus != focusSeries {
+		t.Fatal("first click should only select")
+	}
+	m, _ = sendMouse(m, click(5, 2, tea.MouseButtonLeft))
+	if m.focus != focusEpisodes {
+		t.Error("double-click on a series should focus its episodes")
+	}
+}
+
+func TestMouseSlowSecondClickIsNotDouble(t *testing.T) {
+	m := mouseModel()
+	m, _ = sendMouse(m, click(5, 2, tea.MouseButtonLeft))
+	m.click.at = m.click.at.Add(-time.Second)
+	m, _ = sendMouse(m, click(5, 2, tea.MouseButtonLeft))
+	if m.focus != focusSeries {
+		t.Error("clicks a second apart must not count as a double-click")
+	}
+}
+
+func TestMouseWheelScrollsPaneUnderPointer(t *testing.T) {
+	m := mouseModel()
+	m, _ = sendMouse(m, click(rightPaneStart()+3, 5, tea.MouseButtonWheelDown))
+	if m.episodeIdx != wheelStep || m.focus != focusSeries {
+		t.Errorf("wheel over episodes: idx=%d focus=%v, want %d and focus unchanged", m.episodeIdx, m.focus, wheelStep)
+	}
+	m, _ = sendMouse(m, click(rightPaneStart()+3, 5, tea.MouseButtonWheelUp))
+	if m.episodeIdx != 0 {
+		t.Errorf("wheel up: idx=%d, want 0", m.episodeIdx)
+	}
+	m, _ = sendMouse(m, click(2, 5, tea.MouseButtonWheelDown))
+	if m.seriesIdx != wheelStep {
+		t.Errorf("wheel over series: idx=%d, want %d", m.seriesIdx, wheelStep)
+	}
+}
+
+func TestMouseRightClickTogglesEpisode(t *testing.T) {
+	m := mouseModel()
+	m, cmd := sendMouse(m, click(rightPaneStart(), 3, tea.MouseButtonRight))
+	if m.episodeIdx != 1 || cmd == nil {
+		t.Errorf("right-click: idx=%d cmd=%v, want idx 1 and a toggle command", m.episodeIdx, cmd)
+	}
+}
+
+func TestMouseIgnoredInDeleteConfirm(t *testing.T) {
+	m := mouseModel()
+	m.manage = manageState{kind: manageDeleteEpisode}
+	m, cmd := sendMouse(m, click(rightPaneStart(), 2, tea.MouseButtonLeft))
+	if m.manage.kind != manageDeleteEpisode || cmd != nil {
+		t.Error("a click must neither confirm nor dismiss a delete prompt")
+	}
+}
+
+func TestMouseSearchClickJumps(t *testing.T) {
+	m := mouseModel()
+	m.searchActive = true
+	m.searchResults = []search.Result{
+		{Kind: search.KindSeries, Series: m.series[0]},
+		{Kind: search.KindSeries, Series: m.series[3]},
+	}
+	// title, blank, query, blank: the rows start on line 4, so y=5 is the second.
+	m, _ = sendMouse(m, click(10, 5, tea.MouseButtonLeft))
+	if m.searchActive || m.seriesIdx != 3 {
+		t.Errorf("search click: active=%v seriesIdx=%d, want closed and 3", m.searchActive, m.seriesIdx)
+	}
+}
+
+func rightPaneStart() int { return leftPaneWidth + 1 }
+
+// The mouse maps screen rows to list rows by arithmetic, so pin it to what
+// View actually draws: the row listRowAt names must be the one on that line.
+func TestMouseRowGeometryMatchesView(t *testing.T) {
+	m := mouseModel()
+	m.height = 14 // small enough to force a scrolled window with "↑ more"
+	for i := range m.series {
+		m.series[i].Title = fmt.Sprintf("Series%d", i)
+	}
+	m.series = append(m.series, make([]db.SeriesProgress, 20)...)
+	for i := 5; i < len(m.series); i++ {
+		m.series[i] = db.SeriesProgress{ID: int64(i + 1), Title: fmt.Sprintf("Series%d", i)}
+	}
+	for _, sel := range []int{0, 12, 24} {
+		m.seriesIdx = sel
+		lines := strings.Split(m.View(), "\n")
+		hits := 0
+		for y, line := range lines {
+			i, ok := m.listRowAt(y, 0, len(m.series), m.seriesIdx)
+			if ok {
+				hits++
+				if !strings.Contains(line, fmt.Sprintf("Series%d ", i)) {
+					t.Errorf("sel=%d: line %d = %q, but listRowAt says row %d", sel, y, line, i)
+				}
+			}
+		}
+		if hits < 3 {
+			t.Errorf("sel=%d: only %d clickable rows found", sel, hits)
+		}
 	}
 }

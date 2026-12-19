@@ -21,6 +21,6 @@ func runTUI(cmd *cobra.Command, args []string) error {
 	defer closeStore()
 
 	model := tui.NewModel(store, cfg.Dir)
-	_, err = tea.NewProgram(model, tea.WithAltScreen()).Run()
+	_, err = tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	return err
 }

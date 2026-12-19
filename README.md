@@ -79,6 +79,15 @@ selected row's name when it's too long to fit its column and gets
 truncated/scrolled (e.g. to read an RSS article title's codec tag —
 AVC/HEVC — without waiting out the auto-scroll) · `q` quits.
 
+The mouse works too: click a row to select it (or a pane to focus it), the
+wheel scrolls the list under the pointer, a double-click does what `enter`
+does (series → its episodes, episode → play, setting → edit, RSS feed →
+its articles, RSS article → download), and a right-click on an episode or
+RSS article toggles watched/read like `space`. A click in the search
+overlay jumps to that result. Deletes and text-input forms ignore the mouse
+on purpose. Terminals reserve `shift`+drag for selecting text while the
+mouse is captured.
+
 ### Downloading from direct video URLs
 
 `fetch` downloads straight over HTTP(S) into the library — no torrent

@@ -96,6 +96,9 @@ type Model struct {
 	// an RSS article title's codec tag (AVC/HEVC) without waiting out the
 	// bounce cycle.
 	peekTail bool
+
+	// click is the previous left click, for double-click detection.
+	click lastClick
 }
 
 // jobStatus is what a background job (URL download, torrent sync) shows in
